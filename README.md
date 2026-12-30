@@ -20,7 +20,7 @@ Deleting them takes that history out of public view and off your account.
 
 ## How to bulk delete Instagram comments
 
-1. Log in to Instagram in a desktop browser and open `https://www.instagram.com/your_activity/interactions/comments/`.
+1. Log in to Instagram in a desktop browser and open [your Instagram comments page](https://www.instagram.com/your_activity/interactions/comments/).
 2. Open the developer console.
    - Chrome or Edge: `Ctrl+Shift+J` on Windows, `Cmd+Option+J` on a Mac
    - Firefox: `Ctrl+Shift+K` on Windows, `Cmd+Option+K` on a Mac
@@ -37,7 +37,7 @@ Type `igSanitize.stop()` to pause and `igSanitize.state` to see progress. To car
 
 ## How to bulk delete Instagram reposts
 
-1. Open the Reposts tab on your own profile: `https://www.instagram.com/<your username>/reposts/`.
+1. Open [Instagram](https://www.instagram.com/), go to your own profile and choose the Reposts tab. The address looks like `https://www.instagram.com/<your username>/reposts/`.
 2. Open the console, paste all of [`ig-unrepost.js`](ig-unrepost.js) and press Enter.
 3. Keep that tab in front. Browsers slow down hidden tabs, and closing or reloading the tab stops the script.
 4. When it says it reached the end of the list, reload the page. If any reposts are left, run it again. When they are all gone, the Reposts tab disappears from your profile.
@@ -50,7 +50,7 @@ Type `igUnrepost.stop()` to pause and `igUnrepost.state` to see progress.
 
 ## How to clear your Meta ad interests
 
-1. Open `https://accountscenter.instagram.com/ads/`.
+1. Open [Ad preferences](https://accountscenter.instagram.com/ads/).
 2. Open the console, paste all of [`meta-privacy.js`](meta-privacy.js) and press Enter.
 
 It works through the settings listed under [Meta settings](#meta-settings). Your choices apply to every profile in the same Accounts Center, which can include Facebook, Threads and other Instagram accounts.
