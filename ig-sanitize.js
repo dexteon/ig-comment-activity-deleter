@@ -1,5 +1,5 @@
 /**
- * IG Sanitize: bulk delete your own Instagram comments and reposts
+ * IG Sanitize: bulk delete your own Instagram comments
  *
  * Runs in the browser console on Instagram's own "Your Activity" page. It
  * presses the same Select and Delete buttons you would, and makes no network
@@ -7,9 +7,8 @@
  *
  * 1. Log in on a desktop browser and open
  *    https://www.instagram.com/your_activity/interactions/comments/
- * 2. Set TARGETS below to what you want deleted.
- * 3. Open the console (Chrome: Ctrl+Shift+J, or Cmd+Option+J on a Mac).
- * 4. Paste this whole file, press Enter, and leave the tab open.
+ * 2. Open the console (Chrome: Ctrl+Shift+J, or Cmd+Option+J on a Mac).
+ * 3. Paste this whole file, press Enter, and leave the tab open.
  *
  * Pause:   igSanitize.stop()
  * Status:  igSanitize.state
@@ -23,7 +22,6 @@
  */
 ;(() => {
   // Settings
-  const TARGETS = ['comments'] // ['comments'], ['reposts'] or ['comments', 'reposts']
   const BATCH_SIZE = [20, 40] // items per batch, random within this range
   const REST_MS = [240000, 420000] // rest between batches: 4 to 7 minutes
   const TICK_DELAY_MS = [400, 1500] // pause between ticking one item and the next
@@ -31,6 +29,7 @@
   const LOOKAHEAD = 80 // items to load before choosing a batch
   const MAX_TRIES = 2 // skip an item after this many failed deletes
 
+  const TARGETS = ['comments']
   const STATUS_KEY = 'ig_sanitize_status',
     STOP_KEY = 'ig_sanitize_stop',
     TRIES_KEY = 'ig_sanitize_tries'
@@ -89,12 +88,6 @@
       p = p.parentElement
     }
     return null
-  }
-
-  // A repost with a note of yours shows the note as text on its tile
-  const noted = (t) => {
-    const i = itemOf(t)
-    return Boolean(i && i.innerText.trim())
   }
 
   // Identify an item by label, text and thumbnail, to see later if it is really gone
@@ -196,15 +189,10 @@
     const all = toggles()
     if (!all.length) return null
     state.loaded = all.length
-    let list = all.filter((t) => {
+    const list = all.filter((t) => {
       const i = itemOf(t)
       return i && (tries[keyOf(i)] || 0) < MAX_TRIES
     })
-    if (target === 'reposts') {
-      const n = list.filter(noted)
-      state.notedSeen = n.length
-      list = n.concat(list.filter((t) => !n.includes(t)))
-    }
     if (!list.length) return null
     const size = Math.round(between(BATCH_SIZE)),
       sent = []

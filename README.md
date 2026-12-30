@@ -1,12 +1,14 @@
 # IG Sanitize: bulk delete your Instagram comments and reposts
 
-A free, open source script that deletes your own Instagram comments and reposts in bulk, so you leave a smaller footprint on Meta's apps. It runs in your browser console. There is nothing to install, and it never asks for your password.
+Free, open source scripts that delete your own Instagram comments and reposts in bulk and turn down Meta's ad tracking, so you leave a smaller footprint on Meta's apps. They run in your browser console. There is nothing to install, and they never ask for your password.
 
-Instagram lets you delete old comments and reposts from its "Your Activity" page, but you have to tick them by hand. This script does the ticking, deletes in batches, rests between them, and checks that the items are really gone.
+| Script | What it does | Where you run it |
+| --- | --- | --- |
+| [`ig-sanitize.js`](ig-sanitize.js) | Deletes the comments you have left on posts and reels | Your Activity, Comments |
+| [`ig-unrepost.js`](ig-unrepost.js) | Removes your reposts, from the top of the list down | Your profile's Reposts tab |
+| [`meta-privacy.js`](meta-privacy.js) | Clears your ad categories and turns off ad tracking settings | Meta Accounts Center, Ad preferences |
 
-- **Comments:** every comment you have left on posts and reels
-- **Reposts:** posts and reels you have reposted, starting with the ones you added a note to
-- **Threads:** a version for Threads is planned
+A version for Threads is planned.
 
 ## Why clear your Instagram footprint
 
@@ -35,74 +37,99 @@ Type `igSanitize.stop()` to pause and `igSanitize.state` to see progress. To car
 
 ## How to bulk delete Instagram reposts
 
-Reposts are off by default. Before you paste the script, change the `TARGETS` line near the top:
+1. Open the Reposts tab on your own profile: `https://www.instagram.com/<your username>/reposts/`.
+2. Open the console, paste all of [`ig-unrepost.js`](ig-unrepost.js) and press Enter.
+3. Keep that tab in front. Browsers slow down hidden tabs, and closing or reloading the tab stops the script.
+4. When it says it reached the end of the list, reload the page. If any reposts are left, run it again. When they are all gone, the Reposts tab disappears from your profile.
 
-```js
-const TARGETS = ['reposts'] // reposts only
-const TARGETS = ['comments', 'reposts'] // both
-```
+The script opens each post and presses the Repost button to undo it, then checks that the button changed.
 
-With both on, the script starts with the first one listed, then picks one at random for each batch.
+Type `igUnrepost.stop()` to pause and `igUnrepost.state` to see progress.
 
-**Repost support is experimental.** In our tests Instagram deleted some reposts, then began to leave most of them in place without showing an error (18 of 20 in one batch). We do not know the cause yet; it may be a limit on the account. The script checks for leftovers after every batch, tries each one twice, then skips it. Comment deletion did not have this problem.
+**Why not use the Reposts page in Your Activity?** Because it did not work in our tests. Instagram said the reposts were deleted, but most of them were still on the profile afterwards. Undoing each repost from its own post does work: the count after a page reload matched every time.
+
+## How to clear your Meta ad interests
+
+1. Open `https://accountscenter.instagram.com/ads/`.
+2. Open the console, paste all of [`meta-privacy.js`](meta-privacy.js) and press Enter.
+
+It works through the settings listed under [Meta settings](#meta-settings). Your choices apply to every profile in the same Accounts Center, which can include Facebook, Threads and other Instagram accounts.
 
 ## Settings
 
-Edit these at the top of [`ig-sanitize.js`](ig-sanitize.js) before you paste it.
+Edit these at the top of each script before you paste it.
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `TARGETS` | `['comments']` | What to delete: comments, reposts or both |
-| `BATCH_SIZE` | `[20, 40]` | Items per batch, picked at random in this range |
-| `REST_MS` | `[240000, 420000]` | Rest between batches, 4 to 7 minutes |
-| `TICK_DELAY_MS` | `[400, 1500]` | Pause between ticking one item and the next |
-| `MAX_ITEMS` | `500` | Stop after about this many items |
-| `LOOKAHEAD` | `80` | Items to load before choosing a batch |
-| `MAX_TRIES` | `2` | Skip an item after this many failed deletes |
+### Comments and reposts
 
-At these settings it deletes about 5 items a minute, or roughly 300 an hour. That is slow on purpose. When we ran batches back to back, at about 45 comments a minute, Instagram showed an error after 83.
+| Setting | Comments | Reposts | What it does |
+| --- | --- | --- | --- |
+| `BATCH_SIZE` | `[20, 40]` | `[20, 40]` | Items per batch, picked at random in this range |
+| `REST_MS` | `[240000, 420000]` | `[240000, 420000]` | Rest between batches, 4 to 7 minutes |
+| `TICK_DELAY_MS` | `[400, 1500]` | | Pause between ticking one comment and the next |
+| `GAP_MS` | | `[1500, 5000]` | Pause between one repost and the next |
+| `MAX_ITEMS` | `500` | `500` | Stop after about this many items |
+| `LOOKAHEAD` | `80` | | Comments to load before choosing a batch |
+| `MAX_TRIES` | `2` | | Skip a comment after this many failed deletes |
+
+At these settings the comment script deletes about 5 a minute, or roughly 300 an hour. That is slow on purpose. When we ran batches back to back, at about 45 comments a minute, Instagram showed an error after 83.
+
+### Meta settings
+
+Set any of these to `false` to skip it.
+
+| Setting | What it does |
+| --- | --- |
+| `CLEAR_AD_CATEGORIES` | Removes everything under "Categories used to reach you" |
+| `BLOCK_OTHER_BUSINESSES` | Stops Meta using activity that other businesses send it to choose what you see |
+| `BLOCK_ADS_IN_OTHER_APPS` | Turns off ads from Meta in other companies' apps |
+| `BLOCK_ADS_ABOUT_META` | Stops Meta using your activity to show you ads about Meta on other platforms |
+| `BLOCK_ADVERTISER_LISTS` | Opens each advertiser that has you on a list and presses "Don't allow" |
+| `GAP_MS` | Pause after each click, `[800, 1600]` by default |
+
+Blocking advertisers is the slow part, at about 14 seconds each. Set it to `false` if you only want the quick settings.
+
+You can undo all of these in Accounts Center. Meta can add new categories and advertisers over time, so run it again now and then.
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    A([Start]) --> B[Open the Comments or Reposts tab]
-    B --> C[Click Select and load the list]
-    C --> D{Anything left to try?}
-    D -- No --> S1([Done])
-    D -- Yes --> E[Tick 20 to 40 items]
-    E --> F[Click Delete and confirm]
-    F --> G{Instagram error?}
-    G -- Yes --> S2([Stop])
-    G -- No --> H[Load the list again and count what is gone]
-    H --> I[Rest 4 to 7 minutes]
-    I --> B
+    A([Start]) --> B[Load the list]
+    B --> C{Anything left to try?}
+    C -- No --> S1([Done])
+    C -- Yes --> D[Remove 20 to 40 items]
+    D --> E{Instagram error?}
+    E -- Yes --> S2([Stop])
+    E -- No --> F[Check what is gone]
+    F --> G[Rest 4 to 7 minutes]
+    G --> C
 ```
 
-The script stops at the first Instagram error instead of retrying. It also stops if three batches in a row remove nothing.
+Both delete scripts stop at the first Instagram error instead of retrying. The comment script also stops if three batches in a row remove nothing, and the repost script stops after five posts in a row that would not change.
 
 ## Is it safe?
 
-- **Your login:** the script does not read or ask for your password, cookies or tokens. It runs in a tab where you are already logged in.
-- **Your data:** it makes no network requests of its own. It keeps its progress in the browser's `localStorage` on your computer, including short snippets of comments that would not delete. To clear that, run `Object.keys(localStorage).filter(k => k.startsWith('ig_sanitize')).forEach(k => localStorage.removeItem(k))` in the console.
+- **Your login:** the scripts do not read or ask for your password, cookies or tokens. They run in a tab where you are already logged in.
+- **Your data:** the scripts make no network requests of their own. The delete scripts keep their progress in the browser's `localStorage` on your computer, including short snippets of comments that would not delete. To clear that, run `Object.keys(localStorage).filter(k => /^ig_(sanitize|unrepost)/.test(k)).forEach(k => localStorage.removeItem(k))` in the console.
 - **Your account:** Instagram's terms may not allow automated clicks, and Instagram can limit accounts for it. Use it at your own risk, on your own account.
-- **No undo:** deleted comments and reposts cannot be restored. If you want a copy, use Instagram's "Download your information" first.
+- **No undo:** the scripts cannot restore deleted comments or reposts. If you want a copy, use Instagram's "Download your information" first.
 
-Pasting code you have not read into a logged-in browser tab is a risk with any script. This one is a single file, so read it first.
+Pasting code you have not read into a logged-in browser tab is a risk with any script. Each of these is one short file, so read it first.
 
 ## Reduce Meta tracking
 
-Deleting old activity is one part of a smaller footprint. These settings cover what this script cannot. Meta moves them around, so search Accounts Center if a name has changed:
+[`meta-privacy.js`](meta-privacy.js) covers Meta's ad settings. These you do yourself:
 
-- **Activity from other businesses:** in Accounts Center, look for "Your activity off Meta technologies". You can clear it and disconnect future activity.
-- **Ads:** in Accounts Center, open "Ad preferences" to limit what is used to show you ads.
+- **Search history:** in Accounts Center, open "Your information and permissions", then "Search history". You can clear it there and choose how long Meta keeps it.
 - **App permissions:** on your phone, turn off tracking, location and contacts access for Instagram, Facebook and Threads.
 - **Old accounts:** delete the ones you no longer use.
 
+**You can no longer disconnect or clear what other businesses sent.** In 2026 Meta [dropped the "Your activity off Meta technologies" setting](https://about.fb.com/news/2026/06/better-personalization-and-changes-to-controls-for-your-activity-from-other-businesses/) that did this. Its replacement, "Activity from other businesses", only controls whether Meta uses that activity to choose what you see. Businesses can still send it.
+
 ## Limits
 
-- **English only.** The script finds buttons by the words Select, Cancel and Delete.
-- **Page changes.** If Instagram changes the page, the script can stop working. Please open an issue if it does.
+- **English only.** The scripts find buttons by their English names.
+- **Page changes.** If Instagram or Meta changes a page, a script can stop working. Please open an issue if it does.
 - **Counts are close, not exact.** Reload the page at the end to confirm that the list is empty.
 - **Rate limits.** If Instagram shows an error or the list stops loading, wait a few hours and run it again.
 - **Saved copies.** Screenshots, archives and data others have already collected are not affected.
@@ -112,7 +139,7 @@ Deleting old activity is one part of a smaller footprint. These settings cover w
 
 ### Does deleting Instagram comments stop Meta from tracking me?
 
-No. It removes comments and reposts from your account and from public view. Meta still collects data while you use its apps. The settings in [Reduce Meta tracking](#reduce-meta-tracking) help with that part.
+No. It removes comments and reposts from your account and from public view. Meta still collects data while you use its apps. [`meta-privacy.js`](meta-privacy.js) and the settings in [Reduce Meta tracking](#reduce-meta-tracking) help with that part.
 
 ### Can I delete all my Instagram comments at once?
 
@@ -130,14 +157,15 @@ Not yet. A Threads version is planned.
 
 No. You need a desktop browser with a developer console.
 
-### Can I get deleted comments back?
+### Can I get deleted comments or reposts back?
 
-No. The script keeps no backup.
+Not from these scripts: they keep no backup. You can repost a post again if you still have the link.
 
 ## Roadmap
 
 - [x] Bulk delete Instagram comments
-- [x] Bulk delete Instagram reposts (experimental)
+- [x] Bulk delete Instagram reposts
+- [x] Clear Meta ad categories and ad tracking settings
 - [x] Check that items are really gone after each batch
 - [ ] Threads: bulk delete replies and reposts
 - [ ] Instagram likes
