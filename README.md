@@ -44,7 +44,7 @@ const TARGETS = ['comments', 'reposts'] // both
 
 With both on, the script starts with the first one listed, then picks one at random for each batch.
 
-Repost support is new. In our first runs, Instagram accepted some repost batches without an error but left some of the items in place. The script looks for leftovers after every batch, tries each one twice, then skips it.
+**Repost support is experimental.** In our tests Instagram deleted some reposts, then began to leave most of them in place without showing an error (18 of 20 in one batch). We do not know the cause yet; it may be a limit on the account. The script checks for leftovers after every batch, tries each one twice, then skips it. Comment deletion did not have this problem.
 
 ## Settings
 
@@ -137,7 +137,7 @@ No. The script keeps no backup.
 ## Roadmap
 
 - [x] Bulk delete Instagram comments
-- [x] Bulk delete Instagram reposts
+- [x] Bulk delete Instagram reposts (experimental)
 - [x] Check that items are really gone after each batch
 - [ ] Threads: bulk delete replies and reposts
 - [ ] Instagram likes

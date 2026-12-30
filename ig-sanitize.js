@@ -162,18 +162,28 @@
     }
     await until(() => toggles().length, 20, 1000)
   }
+  // The list scrolls inside its own box, not with the page
+  const listBox = () => {
+    let el = toggles()[0]
+    while (
+      el &&
+      !(el.scrollHeight > el.clientHeight + 50 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))
+    )
+      el = el.parentElement
+    return el || document.scrollingElement
+  }
+
   // Scroll until `want` items are loaded, or three scrolls in a row load nothing new
   const load = async (want) => {
     let same = 0,
       last = -1
     while (same < 3 && toggles().length < want) {
-      const ts = toggles()
-      if (!ts.length) return
-      same = ts.length === last ? same + 1 : 0
-      last = ts.length
-      ts[0].scrollIntoView({ block: 'center' })
-      await delay(300)
-      ts[ts.length - 1].scrollIntoView({ block: 'end' })
+      const n = toggles().length
+      if (!n) return
+      same = n === last ? same + 1 : 0
+      last = n
+      const box = listBox()
+      box.scrollTop = box.scrollHeight
       await delay(between([2000, 3500]))
     }
   }
