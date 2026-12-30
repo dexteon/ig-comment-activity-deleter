@@ -204,8 +204,7 @@ The script finds buttons by the words Select, Cancel and Delete, and finds error
 If Instagram changes the page, the script stops working. These are the selectors it relies on:
 
 - `[aria-label="Delete"]`: the Delete button
-- `[role="button"][aria-label="Image with button"]`: comment rows in select mode
-- `[aria-label="Toggle checkbox"]`: the checkbox icon, read to see whether a row is already ticked
+- `[aria-label="Toggle checkbox"]`: the checkbox icon. The script reads it to see whether a row is already ticked, and walks up from it to the clickable comment row. `ig-sanitize-runner.py` still looks for rows by the old label `Image with button` and does not find them
 - `[role="dialog"]`: the confirmation dialog
 - The text `Select` and `Cancel`: the mode toggle
 

@@ -107,11 +107,26 @@
     return null
   }
 
+  // Find comment rows by walking up from each checkbox to its clickable parent.
+  // Row labels vary per comment, so they cannot be used as a selector. Only your
+  // own comments have a checkbox.
+  const findCommentRows = () =>
+    Array.from(document.querySelectorAll('[aria-label="Toggle checkbox"]'))
+      .map((toggle) => {
+        let el = toggle.parentElement
+        while (el) {
+          if (el.getAttribute('role') === 'button' && getComputedStyle(el).pointerEvents === 'auto') return el
+          el = el.parentElement
+        }
+        return null
+      })
+      .filter(Boolean)
+
   // Check if a comment item is already selected
-  const isChecked = (item) => {
-    const icon = item.querySelector('[aria-label="Toggle checkbox"] div[style*="mask-image"]')
-    return icon && icon.style.cssText.includes('filled')
-  }
+  const isChecked = (item) =>
+    Array.from(item.querySelectorAll('[aria-label="Toggle checkbox"] div')).some((d) =>
+      (d.getAttribute('style') || '').includes('filled')
+    )
 
   // ── Main loop ────────────────────────────────────────────────────────────
   let batchCount = 0
@@ -148,11 +163,16 @@
       }
 
       // Find comment items (only visible in select mode)
-      const items = document.querySelectorAll(
-        '[role="button"][aria-label="Image with button"]'
-      )
+      let items = []
+      for (let i = 0; i < 15 && items.length === 0; i++) {
+        items = findCommentRows()
+        if (items.length === 0) await delay(1000)
+      }
       if (items.length === 0) {
-        console.log('All comments deleted! Total batches: ' + batchCount)
+        console.log(
+          'No selectable comments found after ' + batchCount + ' batches. Reload the page to check: ' +
+          'if comments are still listed, Instagram changed its layout and this script needs an update.'
+        )
         break
       }
 
