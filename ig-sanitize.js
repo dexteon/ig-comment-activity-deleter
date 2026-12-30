@@ -1,255 +1,307 @@
 /**
- * IG Sanitize: Comment History Deleter
+ * IG Sanitize: bulk delete your own Instagram comments and reposts
  *
- * Bulk-deletes your Instagram comments from the "Your Activity" page.
- * Part of a digital hygiene / OSINT footprint reduction toolkit.
+ * Runs in the browser console on Instagram's own "Your Activity" page. It
+ * presses the same Select and Delete buttons you would, and makes no network
+ * requests of its own.
  *
- * Based on original script by sbolel (https://gist.github.com/sbolel/a2b2bfde16b3ab185fbc2e2049240abc)
- * Fixed and updated for current Instagram DOM structure (Aug 2026).
+ * 1. Log in on a desktop browser and open
+ *    https://www.instagram.com/your_activity/interactions/comments/
+ * 2. Set TARGETS below to what you want deleted.
+ * 3. Open the console (Chrome: Ctrl+Shift+J, or Cmd+Option+J on a Mac).
+ * 4. Paste this whole file, press Enter, and leave the tab open.
  *
- * HOW TO USE:
+ * Pause:   igSanitize.stop()
+ * Status:  igSanitize.state
  *
- * 1. Go to https://www.instagram.com/your_activity/interactions/comments/
- * 2. Open your browser's developer console:
- *    - Chrome/Firefox: Press Ctrl+Shift+J (Windows/Linux) or Cmd+Option+J (Mac)
- *    - Safari: Enable the Develop menu in Safari's Advanced preferences, then press Cmd+Option+C
- * 3. Copy and paste this entire script into the console and press Enter to run it.
+ * Deleting is permanent.
  *
- * HOW TO NAVIGATE TO THE COMMENTS PAGE ON INSTAGRAM.COM:
- * 1. Log in to Instagram on a desktop browser.
- * 2. Go to your profile by clicking on the profile icon at the bottom right.
- * 3. Click on "Your Activity" in the menu.
- * 4. Select "Interactions" and then "Comments".
- * 5. Follow the usage steps above to run this script.
- *
- * RATE LIMIT HANDLING:
- * The script detects Instagram's "something went wrong" errors and automatically
- * cools down for 30 seconds before retrying. It also adds periodic pauses every
- * 50 batches. If errors persist for 3 consecutive attempts, the script stops
- * gracefully and logs how far it got.
+ * Based on the original script by sbolel
+ * (https://gist.github.com/sbolel/a2b2bfde16b3ab185fbc2e2049240abc)
  *
  * @license MIT
  */
-;(async function () {
-  // ── Config ──────────────────────────────────────────────────────────────
-  const DELETION_BATCH_SIZE = 3
-  const DELAY_BETWEEN_ACTIONS_MS = 1000
-  const DELAY_BETWEEN_CHECKBOX_CLICKS_MS = 300
-  const MAX_RETRIES = 60
-  const RATE_LIMIT_COOLDOWN_MS = 30000  // Wait 30s if rate limited
-  const MAX_CONSECUTIVE_ERRORS = 3       // Bail after 3 consecutive failures
-  // ─────────────────────────────────────────────────────────────────────────
+;(() => {
+  // Settings
+  const TARGETS = ['comments'] // ['comments'], ['reposts'] or ['comments', 'reposts']
+  const BATCH_SIZE = [20, 40] // items per batch, random within this range
+  const REST_MS = [240000, 420000] // rest between batches: 4 to 7 minutes
+  const TICK_DELAY_MS = [400, 1500] // pause between ticking one item and the next
+  const MAX_ITEMS = 500 // stop after about this many items
+  const LOOKAHEAD = 80 // items to load before choosing a batch
+  const MAX_TRIES = 2 // skip an item after this many failed deletes
 
+  const STATUS_KEY = 'ig_sanitize_status',
+    STOP_KEY = 'ig_sanitize_stop',
+    TRIES_KEY = 'ig_sanitize_tries'
+  if (window.igSanitize && window.igSanitize.state.running)
+    return console.warn('IG Sanitize is already running in this tab.')
+  const old = JSON.parse(localStorage.getItem(STATUS_KEY) || 'null')
+  if (old && old.running && Date.now() - old.beat < 180000) throw new Error('already running in another tab')
+  localStorage.removeItem(STOP_KEY)
+  const ERR =
+    /something went wrong|problem deleting|please try again|try again later|we limit how often|action blocked|restrict certain activity|temporarily blocked/i
+  const state = {
+    running: false,
+    stopRequested: false,
+    deleted: {},
+    stuck: 0,
+    nextBatchAt: null,
+    status: 'idle',
+    history: [],
+    beat: 0,
+  }
+  const tries = JSON.parse(localStorage.getItem(TRIES_KEY) || '{}')
+  const save = () => {
+    state.beat = Date.now()
+    localStorage.setItem(STATUS_KEY, JSON.stringify(state))
+  }
+  const stopping = () => state.stopRequested || (state.stopRequested = localStorage.getItem(STOP_KEY) === '1')
   const delay = (ms) => new Promise((r) => setTimeout(r, ms))
-
-  // Find the "Select" button by text content (Instagram doesn't give it a role)
-  const findSelectButton = () =>
-    Array.from(document.querySelectorAll('div, span, button')).find(
-      (e) => e.innerText && e.innerText.trim() === 'Select' && e.offsetParent !== null
-    )
-
-  // In select mode, "Cancel" replaces "Select"
-  const findCancelButton = () =>
-    Array.from(document.querySelectorAll('div, span, button')).find(
-      (e) => e.innerText && e.innerText.trim() === 'Cancel' && e.offsetParent !== null
-    )
-
-  // Wait for the page to settle (Select or Cancel visible)
-  const waitForReady = async () => {
-    for (let i = 0; i < MAX_RETRIES; i++) {
-      if (findSelectButton() || findCancelButton()) return true
-      await delay(1000)
+  const between = ([a, b]) => a + Math.random() * (b - a)
+  const visible = (e) => e.offsetParent !== null
+  const total = () => Object.values(state.deleted).reduce((a, b) => a + b, 0)
+  const say = (m) => {
+    state.status = m
+    state.history.push(new Date().toLocaleTimeString() + ' ' + m)
+    console.log('[IG Sanitize] ' + m)
+    save()
+  }
+  const until = async (fn, n, ms) => {
+    for (let i = 0; i < n; i++) {
+      const v = fn()
+      if (v) return v
+      await delay(ms)
     }
-    return false
+    return null
   }
-
-  // Detect Instagram error states ("something went wrong", etc.)
-  const checkForErrors = () => {
-    const body = document.body.innerText.toLowerCase()
-    return body.includes('something went wrong') ||
-           body.includes('please try again') ||
-           body.includes('try again later')
-  }
-
-  // Cool down when rate limited
-  const waitForRateLimit = async () => {
-    console.log('Rate limit or error detected. Cooling down 30s...')
-    for (let i = 0; i < 60; i++) {
-      await delay(500)
-      if (!checkForErrors()) {
-        console.log('Error cleared. Resuming.')
-        return true
-      }
-    }
-    return false
-  }
-
-  // Find the clickable Delete button (there are duplicates; only one has pointer-events: auto)
-  const findClickableDelete = () =>
-    Array.from(document.querySelectorAll('[aria-label="Delete"]')).find(
-      (b) => getComputedStyle(b).pointerEvents === 'auto' && b.offsetParent !== null
+  const byText = (t) =>
+    [...document.querySelectorAll('div, span, button')].find(
+      (e) => e.innerText && e.innerText.trim() === t && visible(e),
     )
+  const toggles = () => [...document.querySelectorAll('[aria-label="Toggle checkbox"]')]
 
-  // Find the "Delete" confirm button inside the dialog
-  const findConfirmDelete = () => {
-    const dialogs = document.querySelectorAll('[role="dialog"]')
-    for (const d of dialogs) {
-      const buttons = d.querySelectorAll('button')
-      for (const b of buttons) {
-        if (
-          b.innerText &&
-          b.innerText.trim().toLowerCase() === 'delete' &&
-          b.offsetParent !== null
-        )
-          return b
-      }
+  // The checkbox ignores clicks. Its nearest clickable parent is the row or tile.
+  const itemOf = (t) => {
+    let p = t.parentElement
+    while (p) {
+      if (p.getAttribute('role') === 'button' && getComputedStyle(p).pointerEvents === 'auto') return p
+      p = p.parentElement
     }
     return null
   }
 
-  // Find comment rows by walking up from each checkbox to its clickable parent.
-  // Row labels vary per comment, so they cannot be used as a selector. Only your
-  // own comments have a checkbox.
-  const findCommentRows = () =>
-    Array.from(document.querySelectorAll('[aria-label="Toggle checkbox"]'))
-      .map((toggle) => {
-        let el = toggle.parentElement
-        while (el) {
-          if (el.getAttribute('role') === 'button' && getComputedStyle(el).pointerEvents === 'auto') return el
-          el = el.parentElement
-        }
-        return null
-      })
-      .filter(Boolean)
+  // A repost with a note of yours shows the note as text on its tile
+  const noted = (t) => {
+    const i = itemOf(t)
+    return Boolean(i && i.innerText.trim())
+  }
 
-  // Check if a comment item is already selected
-  const isChecked = (item) =>
-    Array.from(item.querySelectorAll('[aria-label="Toggle checkbox"] div')).some((d) =>
-      (d.getAttribute('style') || '').includes('filled')
+  // Identify an item by label, text and thumbnail, to see later if it is really gone
+  const nameOf = (i) =>
+    (i.getAttribute('aria-label') || '').replace(/, \d+ of \d+/, '') + '|' + i.innerText.trim().slice(0, 150)
+  const fileOf = (i) => {
+    const g = i.querySelector('img')
+    try {
+      return g ? new URL(g.src).pathname.split('/').pop() : ''
+    } catch (e) {
+      return ''
+    }
+  }
+  const keyOf = (i) => nameOf(i) + '|' + fileOf(i)
+  const ticked = (t) =>
+    [...t.querySelectorAll('div')].some((d) => (d.getAttribute('style') || '').includes('filled'))
+  const count = () => {
+    const m = document.body.innerText.match(/(\d+) selected/)
+    return m ? +m[1] : 0
+  }
+  const dialogs = () =>
+    [...document.querySelectorAll('[role="dialog"], [role="alert"]')].filter(
+      (d) => d.innerText && d.innerText.trim(),
+    )
+  const bad = () =>
+    ERR.test(
+      dialogs()
+        .map((d) => d.innerText)
+        .join('\n') + (toggles().length || byText('Select') ? '' : document.body.innerText),
     )
 
-  // ── Main loop ────────────────────────────────────────────────────────────
-  let batchCount = 0
-  let consecutiveErrors = 0
-
-  try {
-    while (true) {
-      // Check for Instagram error state before each batch
-      if (checkForErrors()) {
-        const cleared = await waitForRateLimit()
-        if (!cleared) {
-          console.error('Rate limit did not clear. Stopped after ' + batchCount + ' batches.')
-          break
-        }
-        consecutiveErrors = 0
-      }
-
-      const ready = await waitForReady()
-      if (!ready) {
-        consecutiveErrors++
-        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-          console.error('Too many errors. Stopped after ' + batchCount + ' batches.')
-          break
-        }
-        await delay(5000)
-        continue
-      }
-
-      // Enter select mode if we're not already in it
-      const selectBtn = findSelectButton()
-      if (selectBtn) {
-        selectBtn.click()
-        await delay(DELAY_BETWEEN_ACTIONS_MS)
-      }
-
-      // Find comment items (only visible in select mode)
-      let items = []
-      for (let i = 0; i < 15 && items.length === 0; i++) {
-        items = findCommentRows()
-        if (items.length === 0) await delay(1000)
-      }
-      if (items.length === 0) {
-        console.log(
-          'No selectable comments found after ' + batchCount + ' batches. Reload the page to check: ' +
-          'if comments are still listed, Instagram changed its layout and this script needs an update.'
-        )
-        break
-      }
-
-      // Check up to BATCH_SIZE items
-      let selected = 0
-      for (const item of items) {
-        if (selected >= DELETION_BATCH_SIZE) break
-        if (!isChecked(item)) {
-          item.click()
-          selected++
-          await delay(DELAY_BETWEEN_CHECKBOX_CLICKS_MS)
-        }
-      }
-
-      if (selected === 0) {
-        console.log('No more items. Total batches: ' + batchCount)
-        break
-      }
-
-      await delay(DELAY_BETWEEN_ACTIONS_MS)
-
-      // Click Delete (the clickable one)
-      const deleteBtn = findClickableDelete()
-      if (!deleteBtn) {
-        consecutiveErrors++
-        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-          console.error('Delete button missing 3 times. Stopped after ' + batchCount + ' batches.')
-          break
-        }
-        await delay(3000)
-        continue
-      }
-      deleteBtn.click()
-
-      // Wait for the confirmation dialog, then click Delete again
-      let confirmBtn = null
-      for (let i = 0; i < 10; i++) {
-        await delay(300)
-        confirmBtn = findConfirmDelete()
-        if (confirmBtn) break
-      }
-      if (!confirmBtn) {
-        consecutiveErrors++
-        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-          console.error('Confirm button missing 3 times. Stopped after ' + batchCount + ' batches.')
-          break
-        }
-        await delay(3000)
-        continue
-      }
-      confirmBtn.click()
-
-      batchCount++
-      consecutiveErrors = 0
-
-      // Log every 10 batches
-      if (batchCount % 10 === 0) {
-        console.log(
-          'Batch ' + batchCount + ' (~' + batchCount * DELETION_BATCH_SIZE + ' comments deleted)'
-        )
-      }
-
-      // Every 50 batches, add an extra pause to reduce rate limit risk
-      let batchDelay = DELAY_BETWEEN_ACTIONS_MS
-      if (batchCount % 50 === 0 && batchCount > 0) {
-        console.log('Pausing to avoid rate limiting...')
-        batchDelay = 3000
-      }
-
-      await delay(batchDelay)
-      await waitForReady()
-      await delay(batchDelay)
-    }
-
-    console.log('Done! Total: ~' + batchCount * DELETION_BATCH_SIZE + ' comments in ' + batchCount + ' batches')
-  } catch (error) {
-    console.error('Stopped: ' + error.message)
-    console.log('Deleted ~' + batchCount * DELETION_BATCH_SIZE + ' comments in ' + batchCount + ' batches before stopping.')
+  // The page holds more than one Delete element; only one accepts clicks
+  const delBtn = () =>
+    [...document.querySelectorAll('[aria-label="Delete"]')].find(
+      (b) => getComputedStyle(b).pointerEvents === 'auto' && visible(b),
+    )
+  const confirmBtn = () => {
+    for (const d of dialogs())
+      for (const b of d.querySelectorAll('button, [role="button"]'))
+        if (b.innerText && b.innerText.trim() === 'Delete') return b
+    return null
   }
+  const onTab = (t) => location.pathname.includes('/your_activity/interactions/' + t)
+  const openTab = async (t) => {
+    if (onTab(t)) return true
+    const c = byText('Cancel')
+    if (c) {
+      c.click()
+      await delay(1500)
+    }
+    const a = document.querySelector('a[href*="/your_activity/interactions/' + t + '"]')
+    if (!a) return false
+    a.click()
+    const ok = await until(() => onTab(t), 20, 500)
+    await delay(5000)
+    return Boolean(ok)
+  }
+  const selectMode = async () => {
+    await until(() => byText('Select') || byText('Cancel') || bad(), 60, 1000)
+    if (bad()) throw new Error('Instagram showed an error')
+    const s = byText('Select')
+    if (s && !toggles().length) {
+      s.click()
+      await delay(between([1500, 4000]))
+    }
+    await until(() => toggles().length, 20, 1000)
+  }
+  // Scroll until `want` items are loaded, or three scrolls in a row load nothing new
+  const load = async (want) => {
+    let same = 0,
+      last = -1
+    while (same < 3 && toggles().length < want) {
+      const ts = toggles()
+      if (!ts.length) return
+      same = ts.length === last ? same + 1 : 0
+      last = ts.length
+      ts[0].scrollIntoView({ block: 'center' })
+      await delay(300)
+      ts[ts.length - 1].scrollIntoView({ block: 'end' })
+      await delay(between([2000, 3500]))
+    }
+  }
+
+  // Delete one batch, then load the list again and count what is really gone
+  const batch = async (target) => {
+    if (!(await openTab(target))) throw new Error('could not open ' + target)
+    await selectMode()
+    await load(LOOKAHEAD)
+    const all = toggles()
+    if (!all.length) return null
+    state.loaded = all.length
+    let list = all.filter((t) => {
+      const i = itemOf(t)
+      return i && (tries[keyOf(i)] || 0) < MAX_TRIES
+    })
+    if (target === 'reposts') {
+      const n = list.filter(noted)
+      state.notedSeen = n.length
+      list = n.concat(list.filter((t) => !n.includes(t)))
+    }
+    if (!list.length) return null
+    const size = Math.round(between(BATCH_SIZE)),
+      sent = []
+    for (const t of list) {
+      if (stopping() || count() >= size) break
+      const i = itemOf(t)
+      if (!i || ticked(t)) continue
+      i.scrollIntoView({ block: 'center' })
+      await delay(150)
+      const k = { key: keyOf(i), name: nameOf(i) },
+        before = count()
+      i.click()
+      await delay(between(TICK_DELAY_MS))
+      if (count() > before) sent.push(k)
+    }
+    if (stopping()) return { gone: 0, sent: 0, left: 0 }
+    const n = count(),
+      d = n && delBtn()
+    if (!d) throw new Error('nothing selected, or no Delete button')
+    if (!onTab(target)) throw new Error('left the ' + target + ' tab')
+    d.click()
+    const c = await until(confirmBtn, 20, 300)
+    if (!c) throw new Error('no confirm button')
+    await delay(between([800, 2500]))
+    if (!onTab(target)) throw new Error('left the ' + target + ' tab')
+    c.click()
+    await delay(2000)
+    const ok = await until(() => bad() || (!confirmBtn() && count() === 0 && !delBtn()), 180, 500)
+    if (bad()) throw new Error('Instagram showed an error after sending ' + n)
+    if (!ok) throw new Error('list did not come back after sending ' + n)
+    await delay(8000)
+    await selectMode()
+    await load(all.length)
+    const now = toggles().map(itemOf).filter(Boolean),
+      keys = new Set(now.map(keyOf)),
+      blank = new Set(now.filter((i) => !fileOf(i)).map(nameOf))
+    const left = sent.filter((k) => keys.has(k.key) || blank.has(k.name))
+    for (const k of left) tries[k.key] = (tries[k.key] || 0) + 1
+    localStorage.setItem(TRIES_KEY, JSON.stringify(tries))
+    state.stuck = Object.values(tries).filter((v) => v >= MAX_TRIES).length
+    return { gone: n - left.length, sent: n, left: left.length, checked: now.length }
+  }
+
+  const rest = async (ms) => {
+    const end = Date.now() + ms
+    state.nextBatchAt = new Date(end).toLocaleTimeString()
+    while (Date.now() < end && !stopping()) {
+      save()
+      await delay(1000)
+    }
+    state.nextBatchAt = null
+  }
+
+  const run = async () => {
+    state.running = true
+    save()
+    const hb = setInterval(save, 5000)
+    let left = TARGETS.slice(),
+      first = true,
+      zero = 0
+    try {
+      while (left.length && !stopping()) {
+        if (total() >= MAX_ITEMS) {
+          say('reached limit')
+          break
+        }
+        const t = first ? left[0] : left[Math.floor(Math.random() * left.length)]
+        first = false
+        const r = await batch(t)
+        if (stopping()) break
+        if (!r) {
+          left = left.filter((x) => x !== t)
+          say('nothing more to try in ' + t + '. Reload the page to confirm')
+          continue
+        }
+        state.deleted[t] = (state.deleted[t] || 0) + r.gone
+        say(
+          t +
+            ': sent ' +
+            r.sent +
+            ', gone ' +
+            r.gone +
+            ', still there ' +
+            r.left +
+            ', list loaded before ' +
+            state.loaded +
+            ' after ' +
+            r.checked,
+        )
+        zero = r.gone ? 0 : zero + 1
+        if (zero >= 3) throw new Error('three batches in a row removed nothing')
+        await rest(between(REST_MS))
+      }
+      if (stopping()) say('paused')
+    } catch (e) {
+      say('STOPPED: ' + e.message)
+    } finally {
+      clearInterval(hb)
+      state.running = false
+      save()
+    }
+  }
+  window.igSanitize = {
+    state,
+    stop: () => {
+      state.stopRequested = true
+    },
+  }
+  run()
 })()

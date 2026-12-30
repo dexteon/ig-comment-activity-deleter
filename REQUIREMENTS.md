@@ -1,6 +1,6 @@
 ## Dependencies
 
-The main script (`instagram-comment-activity-deleter.js`) has zero dependencies. It's a single JavaScript file meant to be pasted into a browser console. No npm install, no build step, no framework.
+The main script (`ig-sanitize.js`) has zero dependencies. It's a single JavaScript file meant to be pasted into a browser console. No npm install, no build step, no framework.
 
 ## Node version
 
